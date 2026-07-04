@@ -1,0 +1,58 @@
+name: Build Flutter APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions: write-all
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 'stable'
+
+      - name: Install dependencies
+        run: |
+          cd mobile_flutter
+          flutter pub get
+
+      - name: Configure .env
+        run: |
+          cd mobile_flutter
+          if [ -n "${{ secrets.API_BASE }}" ]; then echo "API_BASE=${{ secrets.API_BASE }}" > .env; fi
+          if [ -n "${{ secrets.GOOGLE_MAPS_API_KEY }}" ]; then echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env; fi
+
+      - name: Place keystore (from secret)
+        if: ${{ secrets.REX_KEYSTORE_BASE64 != '' }}
+        run: |
+          mkdir -p mobile_flutter
+          echo "$REX_KEYSTORE_BASE64" | base64 --decode > mobile_flutter/rex_release.jks
+        env:
+          REX_KEYSTORE_BASE64: ${{ secrets.REX_KEYSTORE_BASE64 }}
+
+      - name: Create key.properties if secrets provided
+        if: ${{ secrets.KEYSTORE_PASSWORD != '' }}
+        run: |
+          cat > mobile_flutter/android/key.properties <<EOF
+          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.KEY_PASSWORD }}
+          keyAlias=rex_key
+          storeFile=../rex_release.jks
+          EOF
+
+      - name: Build APK (release)
+        run: |
+          cd mobile_flutter
+          flutter build apk --release --no-shrink
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rex-apk
+          path: mobile_flutter/build/app/outputs/flutter-apk/app-release.apk
