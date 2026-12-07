@@ -1,13 +1,17 @@
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import List, Optional
 import csv
+import glob
+import json
 import math
 import os
 import re
+import secrets
+import threading
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 try:
     from dotenv import load_dotenv
@@ -16,8 +20,15 @@ except Exception:
     pass
 
 DATA_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "colleges.csv"))
+CAMPUS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "campuses"))
 
 colleges = []
+campuses = {}
+campus_paths = {}
+_campus_lock = threading.Lock()
+
+PLACE_CATEGORIES = {"academic", "admin", "library", "hostel", "dining", "sports", "medical",
+                    "worship", "gate", "parking", "transport", "other"}
 
 
 def load_colleges():
@@ -43,8 +54,26 @@ def load_colleges():
                 "longitude": lon,
                 "phone": row.get('Phone') or row.get('phone') or '',
                 "website": row.get('Website') or row.get('website') or '',
-                "location": row.get('Location') or row.get('location') or ''
+                "location": row.get('Location') or row.get('location') or '',
+                "campus_id": None,
             })
+
+
+def load_campuses():
+    """Load campus maps from data/campuses/*.json and link them to colleges by name."""
+    global campuses
+    campuses = {}
+    campus_paths.clear()
+    for path in sorted(glob.glob(os.path.join(CAMPUS_DIR, "*.json"))):
+        with open(path, encoding='utf-8') as f:
+            campus = json.load(f)
+        campus.setdefault("places", [])
+        campus.setdefault("verified", False)
+        campuses[campus["id"]] = campus
+        campus_paths[campus["id"]] = path
+        for c in colleges:
+            if c["name"] == campus.get("college_name"):
+                c["campus_id"] = campus["id"]
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -62,6 +91,7 @@ def haversine_km(lat1, lon1, lat2, lon2):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_colleges()
+    load_campuses()
     yield
 
 
@@ -114,6 +144,137 @@ def search_colleges(q: Optional[str] = Query(None), lat: Optional[float] = None,
     return results
 
 
+def _place_matches(place, ql):
+    haystack = [place.get("name", ""), place.get("category", ""), *place.get("aliases", [])]
+    return any(ql in h.lower() for h in haystack)
+
+
+@app.get("/api/campuses")
+def list_campuses():
+    return [
+        {k: v for k, v in c.items() if k not in ("places", "buildings", "boundary")}
+        | {"place_count": len(c["places"])}
+        for c in campuses.values()
+    ]
+
+
+@app.get("/api/campuses/{campus_id}")
+def get_campus(campus_id: str, q: Optional[str] = None, category: Optional[str] = None):
+    campus = campuses.get(campus_id)
+    if campus is None:
+        raise HTTPException(status_code=404, detail="Campus not found")
+    places = campus["places"]
+    if category:
+        places = [p for p in places if p.get("category") == category]
+    if q:
+        ql = q.lower()
+        places = [p for p in places if _place_matches(p, ql)]
+    return campus | {"places": places}
+
+
+# --- Editing campus places -------------------------------------------------
+# Edits are written back to the campus JSON file. They are only allowed when
+# REX_EDIT_TOKEN is set on the server, and the client must send it in the
+# X-Edit-Token header.
+
+class PlaceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    category: str = "other"
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    description: str = Field(default="", max_length=500)
+    aliases: List[str] = []
+
+
+def _require_editor(token: Optional[str]):
+    expected = os.getenv("REX_EDIT_TOKEN")
+    if not expected:
+        raise HTTPException(status_code=403, detail="Editing is disabled. Set REX_EDIT_TOKEN on the server to enable it.")
+    if not token or not secrets.compare_digest(token, expected):
+        raise HTTPException(status_code=401, detail="Invalid edit token")
+
+
+def _editable_campus(campus_id: str):
+    campus = campuses.get(campus_id)
+    if campus is None:
+        raise HTTPException(status_code=404, detail="Campus not found")
+    return campus
+
+
+def _clean_place(data: PlaceIn):
+    if data.category not in PLACE_CATEGORIES:
+        raise HTTPException(status_code=422, detail=f"Unknown category '{data.category}'")
+    place = {
+        "name": data.name.strip(),
+        "category": data.category,
+        "latitude": round(data.latitude, 7),
+        "longitude": round(data.longitude, 7),
+    }
+    if data.description.strip():
+        place["description"] = data.description.strip()
+    aliases = [a.strip() for a in data.aliases if a.strip()]
+    if aliases:
+        place["aliases"] = aliases
+    return place
+
+
+def _save_campus(campus_id: str):
+    path = campus_paths[campus_id]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(campuses[campus_id], f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def _find_place(campus, place_id):
+    for i, p in enumerate(campus["places"]):
+        if p["id"] == place_id:
+            return i
+    raise HTTPException(status_code=404, detail="Place not found")
+
+
+@app.post("/api/campuses/{campus_id}/places", status_code=201)
+def add_place(campus_id: str, data: PlaceIn, x_edit_token: Optional[str] = Header(None)):
+    _require_editor(x_edit_token)
+    with _campus_lock:
+        campus = _editable_campus(campus_id)
+        place = _clean_place(data)
+        base = re.sub(r"[^a-z0-9]+", "-", place["name"].lower()).strip("-") or "place"
+        existing = {p["id"] for p in campus["places"]}
+        place_id, n = base, 2
+        while place_id in existing:
+            place_id, n = f"{base}-{n}", n + 1
+        place = {"id": place_id, **place, "source": "manual"}
+        campus["places"].append(place)
+        _save_campus(campus_id)
+    return place
+
+
+@app.put("/api/campuses/{campus_id}/places/{place_id}")
+def update_place(campus_id: str, place_id: str, data: PlaceIn, x_edit_token: Optional[str] = Header(None)):
+    _require_editor(x_edit_token)
+    with _campus_lock:
+        campus = _editable_campus(campus_id)
+        i = _find_place(campus, place_id)
+        # Editing an imported place makes it manual so re-importing from OSM won't overwrite it.
+        place = {"id": place_id, **_clean_place(data), "source": "manual"}
+        if campus["places"][i].get("osm"):
+            place["osm"] = campus["places"][i]["osm"]
+        campus["places"][i] = place
+        _save_campus(campus_id)
+    return place
+
+
+@app.delete("/api/campuses/{campus_id}/places/{place_id}", status_code=204)
+def delete_place(campus_id: str, place_id: str, x_edit_token: Optional[str] = Header(None)):
+    _require_editor(x_edit_token)
+    with _campus_lock:
+        campus = _editable_campus(campus_id)
+        campus["places"].pop(_find_place(campus, place_id))
+        _save_campus(campus_id)
+
+
 class AskRequest(BaseModel):
     question: str
 
@@ -121,8 +282,9 @@ class AskRequest(BaseModel):
 STOPWORDS = {
     "a", "an", "the", "is", "of", "in", "for", "to", "and", "or", "what", "where",
     "which", "who", "how", "me", "about", "tell", "give", "college", "colleges",
-    "university", "institute", "bangalore", "bengaluru", "number", "phone", "website",
+    "university", "institute", "bangalore", "bengaluru", "coimbatore", "number", "phone", "website",
     "contact", "located", "location", "there", "are", "any", "list", "all", "show",
+    "technology", "engineering", "science", "sciences", "campus", "map",
 }
 
 
@@ -139,6 +301,40 @@ def _match_colleges(question: str):
         if any(w in name_words or w == initials for w in words):
             matches.append(c)
     return matches
+
+
+def _match_places(question: str, matches):
+    """Find places on the matched colleges' campuses that the question mentions."""
+    words = [w for w in re.findall(r"[a-z]+", question.lower()) if w not in STOPWORDS and len(w) > 2]
+    by_name, by_category = [], []
+    for c in matches:
+        campus = campuses.get(c.get("campus_id"))
+        if not campus:
+            continue
+        college_words = set(re.findall(r"[a-z]+", c["name"].lower()))
+        terms = [w for w in words if w not in college_words]
+        singular = {t[:-1] if t.endswith("s") else t for t in terms}
+        for p in campus["places"]:
+            names = [p["name"], *p.get("aliases", [])]
+            name_words = {w for n in names for w in re.findall(r"[a-z]+", n.lower())}
+            place = {"campus_id": campus["id"], **p}
+            if any(t in name_words for t in terms):
+                by_name.append(place)
+            elif p.get("category") in singular:
+                by_category.append(place)
+    # A specific name ("JMR hostel") beats a whole category ("hostel").
+    return (by_name or by_category)[:8]
+
+
+def _places_answer(places):
+    by_campus = {}
+    for p in places:
+        by_campus.setdefault(p["campus_id"], []).append(p["name"])
+    parts = []
+    for campus_id, names in by_campus.items():
+        parts.append(f"On the {campuses[campus_id]['name']} campus map: {', '.join(names)}. "
+                     "Open the campus map to see where it is and get walking directions.")
+    return " ".join(parts)
 
 
 def _fallback_answer(question: str, matches):
@@ -167,6 +363,7 @@ def ask(req: AskRequest):
         raise HTTPException(status_code=400, detail="Question must not be empty")
 
     matches = _match_colleges(question)
+    places = _match_places(question, matches)
 
     # Use Gemini when it's installed and configured; otherwise answer from the dataset.
     if os.getenv("GEMINI_API_KEY"):
@@ -178,15 +375,16 @@ def ask(req: AskRequest):
                 for c in colleges
             )
             prompt = (
-                "You are REX, a friendly campus guide for colleges in Bangalore. "
+                "You are REX, a friendly campus guide for colleges in India. "
                 "Answer the question using only the college data below. If the answer isn't "
                 "in the data, say so briefly.\n\n"
                 f"College data:\n{context}\n\nQuestion: {question}"
             )
             answer = ask_gemini(prompt)
             if answer:
-                return {"answer": answer.strip(), "source": "gemini", "colleges": matches}
+                return {"answer": answer.strip(), "source": "gemini", "colleges": matches, "places": places}
         except Exception:
             pass
 
-    return {"answer": _fallback_answer(question, matches), "source": "dataset", "colleges": matches}
+    answer = _places_answer(places) if places else _fallback_answer(question, matches)
+    return {"answer": answer, "source": "dataset", "colleges": matches, "places": places}

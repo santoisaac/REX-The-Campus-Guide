@@ -1,6 +1,6 @@
 # REX — The Campus Guide
 
-Find colleges across Bangalore: search by name or area, see which colleges are near you, get contact details and directions, and ask REX questions in plain English.
+Find colleges and get around their campuses: search by name or area, see which colleges are near you, get contact details and directions, and ask REX questions in plain English.
 
 | Part | Stack | Folder |
 |------|-------|--------|
@@ -51,6 +51,41 @@ College data is loaded from `backend/data/colleges.csv` at startup. To add colle
 | POST | `/api/ask` | `{"question": "..."}` → `{"answer", "source", "colleges"}` |
 
 Interactive docs are at http://localhost:8000/docs.
+
+| GET | `/api/campuses` | List campuses that have a map |
+| GET | `/api/campuses/{id}?q=&category=` | Campus map data with its places, optionally filtered |
+| POST | `/api/campuses/{id}/places` | Add a place (requires `X-Edit-Token`) |
+| PUT / DELETE | `/api/campuses/{id}/places/{place_id}` | Update or delete a place (requires `X-Edit-Token`) |
+
+### Campus maps
+
+Each campus with a map has a JSON file in `backend/data/campuses/`. The data format is described in `backend/data/campuses/README.md`. In the web app, a college with a campus gets a **Campus map** link (for example `http://localhost:5173/#/campus/karunya`). The campus page shows:
+
+- an OpenStreetMap map with the campus boundary, building outlines and color-coded places
+- search and category filters
+- your live location
+- a **Walk here** link that opens Google Maps walking directions to the chosen place
+
+Ask REX also answers campus questions such as "Where is the library at Karunya?"
+
+**Import a campus from OpenStreetMap (free, no API key):**
+
+```bash
+python backend/scripts/import_osm_campus.py --relation 7908019 --id karunya   --name "Karunya Institute of Technology and Sciences" --city Coimbatore
+```
+
+To find a campus's id, search for it on openstreetmap.org and click its outline: the page shows "Relation 123" or "Way 123". If a campus has no outline, draw one on OpenStreetMap first, or create its JSON file by hand. Re-running the import refreshes the OpenStreetMap places and keeps places added or edited by hand.
+
+**Edit places from the app:** set `REX_EDIT_TOKEN` in `backend/.env` and restart the backend. Then click **Edit map** on a campus page and enter the token. In edit mode you can:
+
+- click the map to add a place
+- select a place to rename it, move it or delete it
+
+Edits are saved to the campus JSON file. Commit that file to keep them.
+
+Karunya Institute of Technology and Sciences (Coimbatore) is imported from OpenStreetMap: 29 places and 61 building outlines. It is marked unverified until someone checks it on the ground.
+
+Map data © OpenStreetMap contributors, available under the ODbL. Keep the attribution visible when you show the data.
 
 ### Ask REX (optional AI)
 

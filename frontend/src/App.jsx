@@ -3,6 +3,7 @@ import Navbar from './components/Navbar.jsx'
 import SearchBar from './components/SearchBar.jsx'
 import CollegeCard from './components/CollegeCard.jsx'
 import AskRex from './components/AskRex.jsx'
+import CampusView from './components/CampusView.jsx'
 import { fetchColleges, searchColleges } from './api.js'
 
 function getPosition() {
@@ -19,7 +20,19 @@ function getPosition() {
   })
 }
 
+function useHashRoute() {
+  const [hash, setHash] = useState(() => window.location.hash)
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  const match = hash.match(/^#\/campus\/([\w-]+)/)
+  return match ? { campusId: match[1] } : {}
+}
+
 function App() {
+  const { campusId } = useHashRoute()
   const [colleges, setColleges] = useState([])
   const [query, setQuery] = useState('')
   const [nearMe, setNearMe] = useState(false)
@@ -98,40 +111,46 @@ function App() {
       <Navbar count={loading ? null : colleges.length} />
 
       <main className="container">
-        <section className="hero">
-          <h1>Find your campus in Bangalore</h1>
-          <p>Search colleges, find the ones near you, and ask REX for contact details.</p>
-        </section>
+        {campusId ? (
+          <CampusView key={campusId} campusId={campusId} />
+        ) : (
+          <>
+            <section className="hero">
+              <h1>Find your campus</h1>
+              <p>Search colleges, find the ones near you, explore campus maps, and ask REX for contact details.</p>
+            </section>
 
-        <SearchBar
-          query={query}
-          onQueryChange={setQuery}
-          onSearch={handleSearch}
-          onReset={handleReset}
-          nearMe={nearMe}
-          onNearMeChange={handleNearMeChange}
-          radiusKm={radiusKm}
-          onRadiusChange={handleRadiusChange}
-          locating={locating}
-        />
+            <SearchBar
+              query={query}
+              onQueryChange={setQuery}
+              onSearch={handleSearch}
+              onReset={handleReset}
+              nearMe={nearMe}
+              onNearMeChange={handleNearMeChange}
+              radiusKm={radiusKm}
+              onRadiusChange={handleRadiusChange}
+              locating={locating}
+            />
 
-        {error && <p className="error">{error}</p>}
+            {error && <p className="error">{error}</p>}
 
-        <section className="results" aria-busy={loading}>
-          {loading && <p className="muted">Loading colleges…</p>}
-          {!loading && !error && colleges.length === 0 && (
-            <p className="muted">
-              No colleges found{nearMe ? ` within ${radiusKm} km of you` : ''}.
-            </p>
-          )}
-          {!loading && (
-            <div className="grid">
-              {colleges.map(c => <CollegeCard key={c.id} college={c} />)}
-            </div>
-          )}
-        </section>
+            <section className="results" aria-busy={loading}>
+              {loading && <p className="muted">Loading colleges…</p>}
+              {!loading && !error && colleges.length === 0 && (
+                <p className="muted">
+                  No colleges found{nearMe ? ` within ${radiusKm} km of you` : ''}.
+                </p>
+              )}
+              {!loading && (
+                <div className="grid">
+                  {colleges.map(c => <CollegeCard key={c.id} college={c} />)}
+                </div>
+              )}
+            </section>
 
-        <AskRex />
+            <AskRex />
+          </>
+        )}
       </main>
 
       <footer className="footer">REX — The Campus Guide</footer>

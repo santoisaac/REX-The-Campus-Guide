@@ -10,6 +10,8 @@
   --accent-bg: rgba(109, 40, 217, 0.08);
   --error: #b42318;
   --error-bg: #fef3f2;
+  --warning: #92400e;
+  --warning-bg: #fffbeb;
   --shadow: rgba(20, 17, 26, 0.06) 0 4px 12px;
   --radius: 12px;
 
@@ -33,6 +35,8 @@
     --accent-bg: rgba(167, 139, 250, 0.12);
     --error: #fda29b;
     --error-bg: rgba(180, 35, 24, 0.15);
+    --warning: #fcd34d;
+    --warning-bg: rgba(146, 64, 14, 0.2);
     --shadow: rgba(0, 0, 0, 0.3) 0 4px 12px;
   }
 }
@@ -195,3 +199,114 @@ input:focus-visible, select:focus-visible, button:focus-visible {
   color: var(--muted);
   border-top: 1px solid var(--border);
 }
+
+/* Campus map */
+.campus { display: flex; flex-direction: column; gap: 16px; }
+.back-link { font-size: 14px; font-weight: 600; }
+.campus-title { font-size: clamp(24px, 4vw, 32px); line-height: 1.2; }
+.warning {
+  color: var(--warning);
+  background: var(--warning-bg);
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.campus-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .campus-layout { grid-template-columns: 1fr; }
+}
+.campus-map-wrap { display: flex; flex-direction: column; gap: 8px; }
+.campus-map {
+  height: min(70svh, 560px);
+  min-height: 320px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  z-index: 0;
+}
+.map-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.error-inline { color: var(--error); font-size: 14px; }
+.places {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(75svh, 610px);
+  overflow-y: auto;
+}
+.places-search {
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--text-h);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.chip-active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip-active:hover { color: #fff; }
+.place-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.place {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  font: inherit;
+  text-align: left;
+  color: var(--text-h);
+  background: none;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.place:hover, .place-active { background: var(--accent-bg); }
+.place-name { display: block; font-weight: 600; font-size: 15px; }
+.place-category { display: block; font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+.chip { text-transform: capitalize; }
+.campus-map-editing { cursor: crosshair; }
+.campus-map-editing .leaflet-grab { cursor: crosshair; }
+.attribution { font-size: 12px; color: var(--muted); }
+.answer-link { display: inline-block; margin-top: 6px; font-weight: 600; font-size: 14px; }
+
+/* Map editing */
+.editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.editor { display: flex; flex-direction: column; gap: 8px; }
+.editor h3 { font-size: 16px; }
+.editor-hint, .editor-coords { font-size: 13px; }
+.editor-coords { font-family: ui-monospace, Consolas, monospace; color: var(--text-h); }
+.editor label, .token-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+.editor input, .editor select, .token-field input {
+  font: inherit;
+  font-weight: 400;
+  padding: 8px 10px;
+  color: var(--text-h);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.editor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.editor-actions .btn { padding: 8px 12px; font-size: 14px; }
+.btn-danger { background: var(--error); border-color: var(--error); color: #fff; }
+.btn-danger:hover { background: var(--error); opacity: 0.9; }

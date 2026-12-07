@@ -57,6 +57,9 @@ export default function AskRex() {
       {answer && (
         <div className="answer">
           <p>{answer.answer}</p>
+          {answer.places?.length > 0 && (
+            <a className="answer-link" href={`#/campus/${answer.places[0].campus_id}`}>Open campus map →</a>
+          )}
           <span className="answer-source">
             {answer.source === 'gemini' ? 'Answered by Gemini' : 'Answered from the college list'}
           </span>

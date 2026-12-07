@@ -13,7 +13,7 @@ async function request(path, options) {
     }
     throw new Error(detail || `Request failed (${res.status})`)
   }
-  return res.json()
+  return res.status === 204 ? null : res.json()
 }
 
 export function fetchColleges() {
@@ -31,10 +31,34 @@ export function searchColleges({ q, lat, lon, radiusKm } = {}) {
   return request(`/api/search?${params}`)
 }
 
+export function fetchCampus(id) {
+  return request(`/api/campuses/${encodeURIComponent(id)}`)
+}
+
 export function askRex(question) {
   return request('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
   })
+}
+
+function editRequest(method, path, token, body) {
+  return request(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Edit-Token': token },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+}
+
+export function addPlace(campusId, place, token) {
+  return editRequest('POST', `/api/campuses/${encodeURIComponent(campusId)}/places`, token, place)
+}
+
+export function updatePlace(campusId, placeId, place, token) {
+  return editRequest('PUT', `/api/campuses/${encodeURIComponent(campusId)}/places/${encodeURIComponent(placeId)}`, token, place)
+}
+
+export function deletePlace(campusId, placeId, token) {
+  return editRequest('DELETE', `/api/campuses/${encodeURIComponent(campusId)}/places/${encodeURIComponent(placeId)}`, token)
 }

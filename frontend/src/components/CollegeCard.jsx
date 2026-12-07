@@ -3,7 +3,7 @@ function websiteUrl(website) {
 }
 
 export default function CollegeCard({ college }) {
-  const { name, location, phone, website, latitude, longitude, distance_km } = college
+  const { name, location, phone, website, latitude, longitude, distance_km, campus_id } = college
   const hasCoords = latitude || longitude
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`
 
@@ -18,6 +18,7 @@ export default function CollegeCard({ college }) {
         {phone && <a href={`tel:${phone}`}>📞 {phone}</a>}
         {website && <a href={websiteUrl(website)} target="_blank" rel="noreferrer">🌐 {website}</a>}
         {hasCoords && <a href={mapsUrl} target="_blank" rel="noreferrer">🗺️ Directions</a>}
+        {campus_id && <a href={`#/campus/${campus_id}`}>🏫 Campus map</a>}
       </div>
     </article>
   )
