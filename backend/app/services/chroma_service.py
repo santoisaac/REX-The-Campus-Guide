@@ -1,3 +1,5 @@
+import os
+
 try:
     import chromadb
     _chromadb_available = True
@@ -7,7 +9,7 @@ except Exception:
 
 if _chromadb_available:
     try:
-        client = chromadb.PersistentClient(path="app/vector_db")
+        client = chromadb.PersistentClient(path=os.path.join(os.path.dirname(__file__), "..", "..", "vector_db"))
         collection = client.get_or_create_collection(name="college_docs")
     except Exception:
         collection = None

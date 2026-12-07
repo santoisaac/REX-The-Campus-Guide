@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+backend/vector_db/
+
+# Secrets / local config
+.env
+!.env.example
+*.jks
+*.jks.base64
+key.properties
+
+# Flutter
+mobile_flutter/.dart_tool/
+mobile_flutter/build/
+mobile_flutter/.flutter-plugins*
+mobile_flutter/pubspec.lock
+
+# Node / Expo
+node_modules/
+mobile/.expo/

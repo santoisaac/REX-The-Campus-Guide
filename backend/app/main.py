@@ -1,22 +1,21 @@
+from contextlib import asynccontextmanager
+from typing import Optional
+import csv
+import math
+import os
+import re
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List, Optional
-import csv
-import os
-import math
+from pydantic import BaseModel
 
-app = FastAPI(title="REX Campus Guide API")
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
 
-# Enable CORS for frontend development
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"]
-)
-
-DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "colleges.csv")
+DATA_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "colleges.csv"))
 
 colleges = []
 
@@ -24,10 +23,9 @@ colleges = []
 def load_colleges():
     global colleges
     colleges = []
-    path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "colleges.csv"))
-    if not os.path.exists(path):
+    if not os.path.exists(DATA_PATH):
         return
-    with open(path, newline='', encoding='utf-8') as f:
+    with open(DATA_PATH, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
         for i, row in enumerate(reader, start=1):
             try:
@@ -61,14 +59,28 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return R * c
 
 
-@app.on_event("startup")
-def on_startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     load_colleges()
+    yield
+
+
+app = FastAPI(title="REX Campus Guide API", lifespan=lifespan)
+
+# Enable CORS for frontend/mobile development. Wildcard origins cannot be
+# combined with credentials, and the API doesn't use cookies anyway.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
 
 
 @app.get("/api")
 def api_root():
-    return {"service": "REX Campus Guide API", "status": "ok"}
+    return {"service": "REX Campus Guide API", "status": "ok", "colleges": len(colleges)}
 
 
 @app.get("/api/colleges")
@@ -100,3 +112,81 @@ def search_colleges(q: Optional[str] = Query(None), lat: Optional[float] = None,
                 with_dist.append(item)
         results = sorted(with_dist, key=lambda x: x['distance_km'])
     return results
+
+
+class AskRequest(BaseModel):
+    question: str
+
+
+STOPWORDS = {
+    "a", "an", "the", "is", "of", "in", "for", "to", "and", "or", "what", "where",
+    "which", "who", "how", "me", "about", "tell", "give", "college", "colleges",
+    "university", "institute", "bangalore", "bengaluru", "number", "phone", "website",
+    "contact", "located", "location", "there", "are", "any", "list", "all", "show",
+}
+
+
+def _match_colleges(question: str):
+    words = [w for w in re.findall(r"[a-z]+", question.lower()) if w not in STOPWORDS and len(w) > 1]
+    matches = []
+    for c in colleges:
+        name_words = set(re.findall(r"[a-z]+", c['name'].lower()))
+        # Acronym such as RVCE / MSRIT / BIT; all-caps words like "RV" are kept whole.
+        initials = "".join(
+            w.lower() if w.isupper() else w[0].lower()
+            for w in c['name'].split() if w.lower() not in {"of", "and"}
+        )
+        if any(w in name_words or w == initials for w in words):
+            matches.append(c)
+    return matches
+
+
+def _fallback_answer(question: str, matches):
+    ql = question.lower()
+    if not matches:
+        if any(k in ql for k in ("list", "all", "how many", "which colleges", "show")):
+            names = ", ".join(c['name'] for c in colleges)
+            return f"I know about {len(colleges)} colleges: {names}."
+        return ("I couldn't match that to a college I know. Try asking about a specific "
+                "college, e.g. \"What is the phone number of PES University?\"")
+    lines = []
+    for c in matches:
+        parts = [f"{c['name']} ({c['location']})"]
+        if c['phone']:
+            parts.append(f"phone {c['phone']}")
+        if c['website']:
+            parts.append(f"website {c['website']}")
+        lines.append(", ".join(parts) + ".")
+    return " ".join(lines)
+
+
+@app.post("/api/ask")
+def ask(req: AskRequest):
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question must not be empty")
+
+    matches = _match_colleges(question)
+
+    # Use Gemini when it's installed and configured; otherwise answer from the dataset.
+    if os.getenv("GEMINI_API_KEY"):
+        try:
+            from backend.app.services.gemini_service import ask_gemini
+            context = "\n".join(
+                f"- {c['name']} | {c['location']} | phone: {c['phone']} | website: {c['website']} "
+                f"| lat/lon: {c['latitude']}, {c['longitude']}"
+                for c in colleges
+            )
+            prompt = (
+                "You are REX, a friendly campus guide for colleges in Bangalore. "
+                "Answer the question using only the college data below. If the answer isn't "
+                "in the data, say so briefly.\n\n"
+                f"College data:\n{context}\n\nQuestion: {question}"
+            )
+            answer = ask_gemini(prompt)
+            if answer:
+                return {"answer": answer.strip(), "source": "gemini", "colleges": matches}
+        except Exception:
+            pass
+
+    return {"answer": _fallback_answer(question, matches), "source": "dataset", "colleges": matches}
