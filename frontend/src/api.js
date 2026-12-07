@@ -35,11 +35,12 @@ export function fetchCampus(id) {
   return request(`/api/campuses/${encodeURIComponent(id)}`)
 }
 
-export function askRex(question) {
+// history: earlier messages [{ role: 'user' | 'assistant', content }], oldest first.
+export function askRex(question, history = []) {
   return request('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
   })
 }
 

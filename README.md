@@ -111,15 +111,27 @@ Karunya Institute of Technology and Sciences (Coimbatore) is imported from OpenS
 
 Map data © OpenStreetMap contributors, available under the ODbL. Keep the attribution visible when you show the data.
 
-### Ask REX (optional AI)
+### Ask REX (AI with web search)
 
-`/api/ask` answers from the dataset by default, and understands college names and acronyms such as RVCE, MSRIT and BIT. To get Gemini-written answers, copy `backend/.env.example` to `backend/.env` (or set the environment variable), set `GEMINI_API_KEY`, and install the SDK:
+Ask REX is a chat assistant. It uses Google's Gemini with **Google Search grounding**, so it can answer questions about courses, admissions, fees, placements, rankings and more from the live web, and it lists its sources. It also uses REX's own data (contacts and campus places). Follow-up questions like "what about its hostels?" keep the context.
 
-```bash
-pip install google-generativeai
-```
+To turn it on:
 
-If Gemini isn't available or a request fails, the endpoint falls back to the dataset answer.
+1. Get a free API key at https://aistudio.google.com/apikey.
+2. Put it in `backend/.env` as `GEMINI_API_KEY=...` (copy `backend/.env.example` first). On Render, set it under **Environment** in the service settings.
+3. Restart the backend.
+
+Without a key, or if Gemini fails, Ask REX answers from REX's own data and says so.
+
+Protecting your free quota on a public site:
+
+- **Caching.** Identical questions are answered from a cache for 6 hours.
+- **Rate limit.** Each visitor gets 30 web answers per hour. Change this with `REX_ASK_LIMIT_PER_HOUR`.
+
+Optional settings:
+
+- `GEMINI_MODEL` chooses the model (default `gemini-2.5-flash`).
+- Search grounding has its own daily free allowance. Check the current limits at https://ai.google.dev/pricing.
 
 ## Mobile
 

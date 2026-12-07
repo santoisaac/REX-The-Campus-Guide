@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from typing import List, Optional
 import csv
@@ -8,11 +9,14 @@ import os
 import re
 import secrets
 import threading
+import time
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from backend.app.services import gemini_service
 
 try:
     from dotenv import load_dotenv
@@ -277,8 +281,15 @@ def delete_place(campus_id: str, place_id: str, x_edit_token: Optional[str] = He
         _save_campus(campus_id)
 
 
+class ChatTurn(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(max_length=4000)
+
+
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=500)
+    # Recent conversation, oldest first, so follow-ups like "what are its fees?" work.
+    history: List[ChatTurn] = []
 
 
 STOPWORDS = {
@@ -358,38 +369,103 @@ def _fallback_answer(question: str, matches):
     return " ".join(lines)
 
 
+MAX_HISTORY_TURNS = 6
+WEB_ANSWERS_PER_HOUR = int(os.getenv("REX_ASK_LIMIT_PER_HOUR", "30"))
+CACHE_TTL_SECONDS = 6 * 60 * 60
+
+_answer_cache = OrderedDict()  # question -> (timestamp, result)
+_rate_log = {}  # client -> [timestamps]
+_ask_lock = threading.Lock()
+
+
+def _client_id(request: Request):
+    # Behind a proxy (e.g. Render) the real client is the first X-Forwarded-For entry.
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _allow_web_answer(client):
+    now = time.time()
+    with _ask_lock:
+        recent = [t for t in _rate_log.get(client, []) if now - t < 3600]
+        if len(recent) >= WEB_ANSWERS_PER_HOUR:
+            _rate_log[client] = recent
+            return False
+        recent.append(now)
+        _rate_log[client] = recent
+        return True
+
+
+def _cached(key):
+    with _ask_lock:
+        hit = _answer_cache.get(key)
+        if hit and time.time() - hit[0] < CACHE_TTL_SECONDS:
+            _answer_cache.move_to_end(key)
+            return hit[1]
+        return None
+
+
+def _store(key, result):
+    with _ask_lock:
+        _answer_cache[key] = (time.time(), result)
+        _answer_cache.move_to_end(key)
+        while len(_answer_cache) > 200:
+            _answer_cache.popitem(last=False)
+
+
+def _ask_context(matches):
+    """REX's own data for the model: all colleges, plus campus places for the ones asked about."""
+    lines = ["Colleges in REX:"]
+    for c in colleges:
+        extra = " | has a REX campus map" if c.get("campus_id") else ""
+        lines.append(f"- {c['name']} | {c['location']} | phone: {c['phone'] or 'unknown'} "
+                     f"| website: {c['website'] or 'unknown'}{extra}")
+    for c in matches:
+        campus = campuses.get(c.get("campus_id"))
+        if not campus:
+            continue
+        lines.append(f"\nPlaces on the {campus['name']} campus map (from OpenStreetMap, may be incomplete):")
+        for p in campus["places"]:
+            aliases = f" (also called {', '.join(p['aliases'])})" if p.get("aliases") else ""
+            lines.append(f"- {p['name']}{aliases} [{p['category']}]")
+    return "\n".join(lines)
+
+
 @app.post("/api/ask")
-def ask(req: AskRequest):
+def ask(req: AskRequest, request: Request):
     question = req.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question must not be empty")
+    history = [t.model_dump() for t in req.history[-MAX_HISTORY_TURNS:]]
 
-    matches = _match_colleges(question)
+    # Match against earlier user turns too, so "what are its fees?" keeps the college.
+    earlier = " ".join(t["content"] for t in history if t["role"] == "user")
+    matches = _match_colleges(question) or _match_colleges(earlier)
     places = _match_places(question, matches)
+    result = {"colleges": matches, "places": places, "sources": []}
 
-    # Use Gemini when it's installed and configured; otherwise answer from the dataset.
-    if os.getenv("GEMINI_API_KEY"):
-        try:
-            from backend.app.services.gemini_service import ask_gemini
-            context = "\n".join(
-                f"- {c['name']} | {c['location']} | phone: {c['phone']} | website: {c['website']} "
-                f"| lat/lon: {c['latitude']}, {c['longitude']}"
-                for c in colleges
-            )
-            prompt = (
-                "You are REX, a friendly campus guide for colleges in India. "
-                "Answer the question using only the college data below. If the answer isn't "
-                "in the data, say so briefly.\n\n"
-                f"College data:\n{context}\n\nQuestion: {question}"
-            )
-            answer = ask_gemini(prompt)
-            if answer:
-                return {"answer": answer.strip(), "source": "gemini", "colleges": matches, "places": places}
-        except Exception:
-            pass
+    if gemini_service.is_available():
+        cache_key = None if history else question.lower()
+        cached = _cached(cache_key) if cache_key else None
+        if cached:
+            return result | cached
+        if _allow_web_answer(_client_id(request)):
+            web = gemini_service.ask_with_web(question, _ask_context(matches), history)
+            if web:
+                answer = {"answer": web["answer"], "sources": web["sources"], "source": "web"}
+                if cache_key:
+                    _store(cache_key, answer)
+                return result | answer
+            notice = "Web search is unavailable right now, so this answer comes from REX's own data."
+        else:
+            notice = "You've reached the hourly limit for web answers. This answer comes from REX's own data."
+    else:
+        notice = "Web answers are turned off on this server (no GEMINI_API_KEY), so this comes from REX's own data."
 
     answer = _places_answer(places) if places else _fallback_answer(question, matches)
-    return {"answer": answer, "source": "dataset", "colleges": matches, "places": places}
+    return result | {"answer": answer, "source": "dataset", "notice": notice}
 
 
 # In production the built web app (frontend/dist) is served from the same
