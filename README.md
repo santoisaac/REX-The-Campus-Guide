@@ -38,6 +38,30 @@ npm run dev
 
 4. Open http://localhost:5173. In development, Vite forwards `/api` requests to `http://localhost:8000`. To use an API hosted elsewhere, set `VITE_API_BASE` (for example in `frontend/.env.local`).
 
+## Deploy online (free, on Render)
+
+The `Dockerfile` builds the web app and serves it from the API server, so the whole site is one service at one URL. `render.yaml` tells Render how to run it.
+
+1. Sign in at https://render.com with your GitHub account.
+2. Choose **New → Blueprint** and select this repository. Render reads `render.yaml`.
+3. Click **Apply**. The first build takes a few minutes, then the site is live at `https://rex-campus-guide.onrender.com` (or a similar name, if that one is taken).
+
+Every push to `main` redeploys the site automatically.
+
+Things to know about the free plan:
+
+- **It sleeps when idle.** After 15 minutes without visitors, the first request takes about a minute while the server wakes up.
+- **Edits made on the live site are lost.** The server's disk is reset on every restart and deploy. Leave `REX_EDIT_TOKEN` unset on Render. Edit campus maps on your own computer, then commit and push the JSON file.
+- **Gemini answers are optional.** To enable them, set `GEMINI_API_KEY` in the Render dashboard (Environment).
+- **The Android app needs the live URL.** Set the GitHub secret `API_BASE` to the Render URL so release APKs use the live server.
+
+To try the production build locally without Docker:
+
+```bash
+cd frontend && npm run build && cd ..
+uvicorn backend.app.main:app --port 8000   # site and API at http://localhost:8000
+```
+
 ## API
 
 College data is loaded from `backend/data/colleges.csv` at startup. To add colleges, add rows to the CSV and restart the server.

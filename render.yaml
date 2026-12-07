@@ -1,0 +1,13 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# In Render, choose New > Blueprint and select this repository.
+services:
+  - type: web
+    name: rex-campus-guide
+    runtime: docker
+    plan: free
+    healthCheckPath: /api
+    autoDeploy: true
+    envVars:
+      # Optional: set in the Render dashboard to enable Gemini answers.
+      - key: GEMINI_API_KEY
+        sync: false

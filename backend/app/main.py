@@ -11,6 +11,7 @@ import threading
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:
@@ -21,6 +22,7 @@ except Exception:
 
 DATA_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "colleges.csv"))
 CAMPUS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "campuses"))
+FRONTEND_DIST = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist"))
 
 colleges = []
 campuses = {}
@@ -388,3 +390,10 @@ def ask(req: AskRequest):
 
     answer = _places_answer(places) if places else _fallback_answer(question, matches)
     return {"answer": answer, "source": "dataset", "colleges": matches, "places": places}
+
+
+# In production the built web app (frontend/dist) is served from the same
+# server, so the site and the API share one URL. Mounted last so /api routes
+# take precedence. The app uses #/ routes, so no SPA fallback is needed.
+if os.path.isdir(FRONTEND_DIST):
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
