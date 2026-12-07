@@ -1,83 +1,54 @@
 # Rex Flutter Mobile App
 
-Minimal Flutter app that fetches the backend API to display colleges.
+Flutter app for REX Campus Guide:
 
-Requirements: Flutter SDK installed (https://flutter.dev/docs/get-started/install)
+- **List tab:** search colleges. Colleges with a campus map show a 🗺 button.
+- **Map tab:** all colleges on a map.
+- **Campus map:** the campus boundary, building outlines and color-coded places. You can search, filter by type, show your live location, and tap a place and choose **Walk** for Google Maps walking directions.
 
-Run on Android emulator:
+Maps use free OpenStreetMap tiles through [`flutter_map`](https://pub.dev/packages/flutter_map), so no Google API key or billing account is needed. Campus places can be edited from the web app, not from this app.
+
+Requirements: Flutter SDK 3.19 or newer (https://flutter.dev/docs/get-started/install).
+
+## Run
 
 ```bash
 cd mobile_flutter
+cp .env.example .env        # then set API_BASE
+flutter create --platforms=android --org com.rex --project-name rex_campus_flutter .   # first time only, generates android/
 flutter pub get
 flutter run
 ```
 
-Notes:
-- Android emulator: `API_BASE` in `lib/main.dart` is set to `http://10.0.2.2:8000` (default for Android emulator).
-- iOS simulator: change `API_BASE` to `http://localhost:8000`.
-- Physical device: set `API_BASE` to your machine LAN IP (e.g. `http://192.168.x.x:8000`).
+After generating `android/`, add the permissions from `android/manifest_snippet.xml` to `android/app/src/main/AndroidManifest.xml`. They cover internet, location, and plain `http://` access to a local backend. The CI workflow does this automatically.
 
-Google Maps integration
------------------------
+`API_BASE` in `.env`:
 
-This scaffold includes `google_maps_flutter`. To enable maps you must add an API key provided by Google Cloud:
+- Android emulator: `http://10.0.2.2:8000`
+- iOS simulator: `http://localhost:8000`
+- Physical device: your computer's LAN IP, e.g. `http://192.168.1.42:8000`. Start the backend with `--host 0.0.0.0`.
 
-Android:
-1. Open `android/app/src/main/AndroidManifest.xml` and add inside the `<application>` tag:
-
-```xml
-<meta-data android:name="com.google.android.geo.API_KEY" android:value="YOUR_GOOGLE_MAPS_API_KEY"/>
-```
-
-iOS:
-1. Open `ios/Runner/AppDelegate.swift` or use Info.plist and follow the `google_maps_flutter` plugin docs to add the API key.
-
-Environment variables
----------------------
-You can set `API_BASE` in a `.env` file at `mobile_flutter/.env` with this content:
-
-```
-API_BASE=http://10.0.2.2:8000
-```
-
-APK build
----------
-Build an APK (requires Android SDK & configured keystore for release):
+## APK build
 
 ```bash
 cd mobile_flutter
 flutter build apk --release
 ```
 
-For testing in debug mode, run `flutter run` which will install the debug APK on the connected device/emulator.
+The workflow `.github/workflows/flutter_build_apk.yml` builds a release APK on every push to `main` that touches `mobile_flutter/`. The APK is attached to the workflow run as the `rex-apk` artifact. The workflow:
 
-If you want, I can add map integration (Google Maps), permissions, or build an APK for you.
+1. generates `android/` if it isn't committed
+2. adds the manifest permissions
+3. runs `flutter analyze`
+4. builds the APK
 
-Helper scripts
---------------
-I added a few helper scripts under `mobile_flutter/scripts/`:
+Set the repository secret `API_BASE` to the URL of your deployed backend. Without it, the APK points at the Android emulator address.
 
-- `create_key_properties.sh` / `create_key_properties.ps1` - create `android/key.properties` from environment variables (useful in CI).
-- `encode_keystore.sh` / `encode_keystore.ps1` - convert `rex_release.jks` to base64 so you can upload it as a GitHub secret (`REX_KEYSTORE_BASE64`).
+## Release signing
 
-Example: base64-encode the keystore on Windows PowerShell:
+See `keystore/README.md`. The helper scripts in `scripts/` help you put the keystore into GitHub secrets:
 
-```powershell
-Set-Location mobile_flutter
-$b64 = .\scripts\encode_keystore.ps1 -Keystore rex_release.jks
-Write-Output $b64 > rex_release.jks.base64
-```
+- `create_key_properties.sh` / `.ps1` creates `android/key.properties` from environment variables.
+- `encode_keystore.sh` / `.ps1` converts `rex_release.jks` to base64 for the `REX_KEYSTORE_BASE64` secret.
 
-On Linux/macOS:
-
-```bash
-cd mobile_flutter
-./scripts/encode_keystore.sh rex_release.jks > rex_release.jks.base64
-```
-
-The workflow `.github/workflows/flutter_build_apk.yml` reads `REX_KEYSTORE_BASE64` and writes the keystore at build time.
-
-Android manifest snippet
------------------------
-See `mobile_flutter/android/manifest_snippet.xml` for the meta-data snippet and instructions to add the Maps API key resource.
-
+The workflow writes the keystore and `key.properties` when those secrets are set. The generated `android/app/build.gradle` also has to read `key.properties` (see `keystore/README.md`). Until it does, release APKs are signed with the debug key.

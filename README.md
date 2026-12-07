@@ -6,7 +6,7 @@ Find colleges and get around their campuses: search by name or area, see which c
 |------|-------|--------|
 | API | FastAPI (Python) | `backend/` |
 | Web app | React + Vite | `frontend/` |
-| Mobile app | Flutter (list + Google Maps) | `mobile_flutter/` |
+| Mobile app | Flutter (list, map, campus maps) | `mobile_flutter/` |
 | Mobile app (alt.) | Expo / React Native | `mobile/` |
 
 ## Quick start (local)

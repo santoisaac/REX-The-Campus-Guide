@@ -1,9 +1,8 @@
-<!-- Add this inside the <application> tag of android/app/src/main/AndroidManifest.xml -->
-<meta-data android:name="com.google.android.geo.API_KEY" android:value="@string/google_maps_key" />
+<!-- Add these above the <application> tag of android/app/src/main/AndroidManifest.xml.
+     The CI workflow adds them automatically when it generates the android/ folder. -->
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-<!-- Then add your API key to android/app/src/main/res/values/google_maps_api.xml like: -->
-<!--
-<resources>
-    <string name="google_maps_key">YOUR_GOOGLE_MAPS_API_KEY</string>
-</resources>
--->
+<!-- Needed only while the API is served over plain http:// (local development). Add to <application>: -->
+<!-- android:usesCleartextTraffic="true" -->

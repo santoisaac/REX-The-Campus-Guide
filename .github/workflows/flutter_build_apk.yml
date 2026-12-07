@@ -19,7 +19,6 @@ jobs:
     # The secrets context can't be used in step `if:` conditions, so expose them as env vars.
     env:
       API_BASE: ${{ secrets.API_BASE }}
-      GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
       REX_KEYSTORE_BASE64: ${{ secrets.REX_KEYSTORE_BASE64 }}
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -42,16 +41,16 @@ jobs:
             flutter create --platforms=android --org com.rex --project-name rex_campus_flutter .
           fi
 
-      - name: Configure Android manifest (internet, cleartext HTTP, Maps key)
+      - name: Configure Android manifest (internet, location, cleartext HTTP)
         run: |
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          grep -q 'android.permission.INTERNET' "$MANIFEST" || \
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
+          for perm in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
+            grep -q "android.permission.$perm" "$MANIFEST" || \
+              sed -i "s|<application|<uses-permission android:name=\"android.permission.$perm\"/>\n    <application|" "$MANIFEST"
+          done
           grep -q 'usesCleartextTraffic' "$MANIFEST" || \
             sed -i 's|<application|<application android:usesCleartextTraffic="true"|' "$MANIFEST"
-          if [ -n "$GOOGLE_MAPS_API_KEY" ] && ! grep -q 'com.google.android.geo.API_KEY' "$MANIFEST"; then
-            sed -i "s|</application>|    <meta-data android:name=\"com.google.android.geo.API_KEY\" android:value=\"$GOOGLE_MAPS_API_KEY\"/>\n    </application>|" "$MANIFEST"
-          fi
+          cat "$MANIFEST"
 
       - name: Configure .env
         run: |
@@ -73,6 +72,9 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos lib
 
       - name: Build APK (release)
         run: flutter build apk --release
